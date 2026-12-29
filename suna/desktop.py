@@ -84,10 +84,12 @@ def execute(a: dict) -> None:
         return
 
 
-def run(client, model, goal, stop, approve, status):
+def run(client, model, goal, stop, approve, status, approve_action=None, feed=None):
     import json
+    from .screen import png, click_changed
+    approve_action = approve_action or approve
 
-    if not approve("Allow local screenshots for this task? Hide sensitive windows. "
+    if not approve("Allow screen-based desktop automation for this task? Hide sensitive windows. "
                    "After each approval, focus the target within 4 seconds. "
                    "Typing replaces the clipboard. Move the pointer to a corner to stop."):
         raise PermissionError("Screenshots declined.")
@@ -99,7 +101,10 @@ def run(client, model, goal, stop, approve, status):
         foreground = ctypes.windll.user32.GetForegroundWindow
         foreground.restype = ctypes.c_void_p
         target = foreground()
-        picture = screenshot()
+        frame = feed.fresh(stop)[-1] if feed else None
+        picture = png(frame) if feed else screenshot()
+        if stop.is_set() or target != foreground():
+            continue
         status(f"Inspecting screen ({step + 1}/{MAX_STEPS})")
         response = client.chat(model=model, format=SCHEMA, options={"temperature": 0}, messages=[
             {"role": "system", "content": SYSTEM},
@@ -110,6 +115,8 @@ def run(client, model, goal, stop, approve, status):
         action = json.loads(response.message.content)
         kind = action["action"]
         if kind == "done":
+            if feed:
+                picture = png(feed.fresh(stop)[-1])
             check = client.chat(model=model, format={
                 "type": "object", "properties": {"complete": {"type": "boolean"}},
                 "required": ["complete"]}, options={"temperature": 0}, messages=[
@@ -122,11 +129,17 @@ def run(client, model, goal, stop, approve, status):
             return
         if kind not in SCHEMA["properties"]["action"]["enum"]:
             raise ValueError("Unsupported desktop action")
-        if not approve("Allow this action once? Refocus the same window within 4 seconds.\n"
+        if not approve_action("Allow this action once? Refocus the same window within 4 seconds.\n"
                        + json.dumps(action, ensure_ascii=False, indent=2)):
             raise PermissionError("Desktop action declined.")
         status("Focus target window - acting in 4 seconds")
         if stop.wait(4):
+            return
+        if feed and kind in ("click", "double_click"):
+            if click_changed(frame, feed.fresh(stop)[-1], action):
+                status("Click target changed. Checking the screen again.")
+                continue
+        if stop.is_set():
             return
         if not target or foreground() != target:
             raise RuntimeError("Active window changed. Action cancelled.")

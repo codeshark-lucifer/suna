@@ -1,3 +1,4 @@
+import os
 import queue
 import re
 import subprocess
@@ -15,9 +16,13 @@ while ($null -ne ($line=[Console]::In.ReadLine())) { $s.Speak($line) }
 """
 
 
-def listen(events):
+def listen(events, preferences):
+    env = os.environ.copy()
+    for key, name in (("engine", "SUNA_STT"), ("language", "SUNA_LANGUAGE")):
+        if preferences[key] != "Environment":
+            env[name] = preferences[key]
     proc = subprocess.Popen([sys.executable, "-u", "-X", "utf8", "-m", "suna.voice"],
-                            cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True, encoding="utf-8", errors="replace",
                             creationflags=subprocess.CREATE_NO_WINDOW)
 
